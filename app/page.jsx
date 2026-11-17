@@ -47,6 +47,23 @@ function dataRetornoISO(value) {
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
+function timestampCadastro(value) {
+  const text = String(value || '').trim();
+  const br = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})(?:[ T](.+))?$/);
+  let iso = text.replace(' ', 'T');
+  if (br) {
+    const [, day, month, year, time] = br;
+    const fullYear = year.length === 2 ? `20${year}` : year;
+    iso = `${fullYear}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+    if (time) iso += `T${time.replace(/^(\d):/, '0$1:')}`;
+  }
+  if (!dataRetornoISO(iso)) return 0;
+  if (iso.length === 10) iso += 'T00:00:00';
+  // Datas sem fuso na Base_Geral seguem o horário de Brasília.
+  if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso)) iso += '-03:00';
+  return Date.parse(iso) || 0;
+}
+
 const fmtDataCurta = (value) => { const date = dataRetornoISO(value); return date ? `${date.slice(8, 10)}/${date.slice(5, 7)}` : ''; };
 const fmtTel = (value = '') => { const digits = String(value).replace(/\D/g, ''); if (digits.startsWith('55') && digits.length >= 12) { const ddd = digits.slice(2, 4); const number = digits.slice(4); const middle = number.length > 8 ? `${number.slice(0, 5)}-${number.slice(5)}` : `${number.slice(0, 4)}-${number.slice(4)}`; return `+55 (${ddd}) ${middle}`; } return value || 'Telefone não informado'; };
 const iniciais = (nome = '') => String(nome).trim().split(/\s+/).filter(Boolean).map((parte) => parte[0]).slice(0, 2).join('').toUpperCase() || '—';
@@ -62,6 +79,7 @@ function normalizarLead(raw, index) {
     id: idLead || (sheetRow ? `sheet-row-${sheetRow}` : `lead-${index}`),
     idLead: idLead || '',
     sheetRow: sheetRow ? Number(sheetRow) : null,
+    cadastroEm: timestampCadastro(valorDe(raw, ['data', 'Data', 'created_at'])),
     nome: valorDe(raw, ['nome', 'Nome']) || 'Lead sem nome',
     telefone: valorDe(raw, ['telefone', 'whatsapp', 'Whatsapp', 'WhatsApp']) || '',
     email: valorDe(raw, ['email', 'Email']) || '',
@@ -109,6 +127,24 @@ function leadElegivel(lead) {
   const retorno = dataRetornoISO(lead?.dataRetorno);
   const futuro = normalizarTexto(lead?.status) === 'retornar' && retorno && retorno > dataLocalISO();
   return Boolean(lead) && !futuro && ['novo', 'retornar'].includes(normalizarTexto(lead.status)) && Number(lead.tentativas || 0) < MAX_TENTATIVAS && !leadBloqueado(lead);
+}
+
+function compararCadastros(a, b) {
+  const aNovo = a.status === 'novo';
+  const bNovo = b.status === 'novo';
+  if (aNovo !== bNovo) return Number(bNovo) - Number(aNovo);
+  if (!aNovo) return 0;
+  return b.cadastroEm - a.cadastroEm || (a.cadastroEm ? (b.sheetRow || 0) - (a.sheetRow || 0) : 0);
+}
+
+function ordenarFila(leads) {
+  const retornoAgendado = (lead) => (lead.status === 'retornar' && dataRetornoISO(lead.dataRetorno)) || '9999-12-31';
+  return leads.filter(leadElegivel).sort((a, b) => retornoAgendado(a).localeCompare(retornoAgendado(b)));
+}
+
+function proximoLead(leads, atualId) {
+  const fila = ordenarFila(leads);
+  return fila.find((item) => String(item.id) !== String(atualId)) || fila[0] || null;
 }
 
 function safeStorageRead(key, fallback) { try { if (typeof window === 'undefined') return fallback; const value = window.localStorage.getItem(key); return value ? JSON.parse(value) : fallback; } catch (_) { return fallback; } }
@@ -177,17 +213,13 @@ export default function DiscadorEVS() {
 
   leadsRef.current = leads;
 
-  const filaElegivel = useMemo(() => leads.filter(leadElegivel), [leads]);
+  const filaElegivel = useMemo(() => ordenarFila(leads), [leads]);
   const filaVisivel = useMemo(() => {
     const termo = normalizarTexto(busca);
     return filaElegivel.filter((lead) => {
       const porStatus = filtroFila === 'todos' || (filtroFila === 'novos' && lead.status === 'novo') || (filtroFila === 'retornos' && lead.status === 'retornar');
       const texto = normalizarTexto([lead.nome, lead.telefone, lead.negocio, ...(lead.tags || [])].join(' '));
       return porStatus && (!termo || texto.includes(termo));
-    }).sort((a, b) => {
-      const aRetorno = a.status === 'retornar' ? 0 : 1; const bRetorno = b.status === 'retornar' ? 0 : 1;
-      if (aRetorno !== bRetorno) return aRetorno - bRetorno;
-      return dataRetornoISO(a.dataRetorno).localeCompare(dataRetornoISO(b.dataRetorno));
     });
   }, [filaElegivel, busca, filtroFila]);
 
@@ -299,13 +331,13 @@ export default function DiscadorEVS() {
 
       // A refresh started before dialing must not replace a live call or a saved result.
       if (callRef.current || dialingRef.current || pendingRef.current || revision !== dataRevisionRef.current) return;
-      const carregados = (filaBody.leads || []).map(normalizarLead);
+      const carregados = (filaBody.leads || []).map(normalizarLead).sort(compararCadastros);
       leadsRef.current = carregados;
       setLeads(carregados);
       setActiveId((currentId) => (
         carregados.some((item) => String(item.id) === String(currentId))
           ? currentId
-          : carregados.find(leadElegivel)?.id || carregados[0]?.id || null
+          : ordenarFila(carregados)[0]?.id || carregados[0]?.id || null
       ));
       setFonteDados(filaBody.source || '');
 
@@ -407,9 +439,7 @@ export default function DiscadorEVS() {
     leadsRef.current = atualizados;
     setLeads(atualizados);
 
-    const proximo = atualizados.find((item) => leadElegivel(item) && String(item.id) !== String(target?.id))
-      || atualizados.find(leadElegivel)
-      || null;
+    const proximo = proximoLead(atualizados, target?.id);
 
     setActiveId(proximo?.id || target?.id || null);
     setEstado('idle');
@@ -739,10 +769,7 @@ export default function DiscadorEVS() {
     leadsRef.current = leadsAtualizados;
     setLeads(leadsAtualizados);
 
-    const candidatos = leadsAtualizados.filter(
-      (item) => leadElegivel(item) && String(item.id) !== String(leadAtual.id)
-    );
-    const proximo = candidatos[0] || leadsAtualizados.find(leadElegivel) || null;
+    const proximo = proximoLead(leadsAtualizados, leadAtual.id);
     const continuarAutomatico = Boolean(
       avancarAposSalvar
       && options.continuarAutomatico === true
@@ -815,7 +842,7 @@ export default function DiscadorEVS() {
           motivoBloqueio: body.lead.motivo_bloqueio} : item);
       leadsRef.current = updated;
       setLeads(updated);
-      setActiveId(updated.find(leadElegivel)?.id || null);
+      setActiveId(ordenarFila(updated)[0]?.id || null);
     } catch (error) {
       setErro(mensagemErro(error, 'Não foi possível retirar o contato. Tente novamente.'));
     } finally { saveRef.current = false; setSalvando(false); }
@@ -856,9 +883,7 @@ export default function DiscadorEVS() {
 
   const irParaProximoLead = () => {
     const atual = lead;
-    const proximo = leadsRef.current.find((item) => leadElegivel(item) && String(item.id) !== String(atual?.id))
-      || leadsRef.current.find(leadElegivel)
-      || null;
+    const proximo = proximoLead(leadsRef.current, atual?.id);
     if (!proximo) {
       setErro('Não há outro lead elegível na fila agora.');
       return;
