@@ -1,3 +1,4 @@
+import { isPapoRequest } from '@/lib/papo-reto-auth';
 import { getSupabaseAdmin } from '@/lib/supabase';
 import {
   baseGeralMustBeAvailable,
@@ -87,6 +88,17 @@ export async function POST(request) {
       data_agendamento,
       tentativa,
     } = body;
+
+    if (request.headers.has('authorization')) {
+      const headers = { 'Cache-Control': 'no-store' };
+      if (!(await isPapoRequest(request))) return Response.json({ error: 'Acesso não autorizado.' }, { status: 401, headers });
+      if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(event_id || '')
+        || !/^CA[a-f0-9]{32}$/i.test(twilio_sid || '')
+        || !['reuniao', 'interessado', 'retornar', 'nao_atendeu', 'caixa', 'numero_errado', 'sem_interesse', 'caiu'].includes(resultado)
+        || !isBaseGeralConfigured()) {
+        return Response.json({ error: 'Resultado do Papo Reto inválido ou Base_Geral indisponível.' }, { status: 400, headers });
+      }
+    }
 
     if (!lead_id || !resultado) {
       return Response.json(

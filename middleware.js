@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { isPapoRequest } from './lib/papo-reto-auth';
 import { SESSION_COOKIE, verifySessionToken } from './lib/auth';
 
 const PUBLIC_PATHS = new Set([
@@ -32,6 +33,13 @@ export async function middleware(request) {
 
   if (PUBLIC_PATHS.has(pathname)) {
     return withSecurityHeaders(NextResponse.next());
+  }
+
+  const bridgeRoute = (pathname === '/api/token' && request.method === 'GET')
+    || (pathname === '/api/ligacoes' && request.method === 'POST');
+  if (bridgeRoute && request.headers.has('authorization')) {
+    if (await isPapoRequest(request)) return withSecurityHeaders(NextResponse.next());
+    return withSecurityHeaders(NextResponse.json({ error: 'Acesso não autorizado.' }, { status: 401 }));
   }
 
   const token = request.cookies.get(SESSION_COOKIE)?.value;
