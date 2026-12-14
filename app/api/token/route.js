@@ -27,7 +27,8 @@ export async function GET(request) {
       if (!phone || (mode !== 'inspect' && (mode !== 'prepare' || !/^[a-f0-9-]{36}$/i.test(event)))) {
         return Response.json({ error: 'Solicitação inválida.' }, { status: 400, headers });
       }
-      lead = await papoLead(phone, params.get('lead'));
+      const source = params.get('source') === 'manual' ? 'manual' : 'queue';
+      lead = await papoLead(phone, params.get('lead'), source);
       if (mode === 'inspect' || ['blocked', 'ambiguous'].includes(lead.state)) return Response.json({ lead }, { headers });
     } catch {
       return Response.json({ error: 'Não foi possível verificar a Base_Geral.' }, { status: 503, headers });
