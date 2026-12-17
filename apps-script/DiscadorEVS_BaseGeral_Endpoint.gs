@@ -687,7 +687,8 @@ function discStatus_(resultado, limite) {
     resultado === 'interessado' ||
     resultado === 'retornar' ||
     resultado === 'nao_atendeu' ||
-    resultado === 'caixa'
+    resultado === 'caixa' ||
+    resultado === 'caiu'
   ) {
     return 'Retornar';
   }
