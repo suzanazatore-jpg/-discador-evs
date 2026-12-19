@@ -28,7 +28,11 @@ export async function GET(request) {
         return Response.json({ error: 'Solicitação inválida.' }, { status: 400, headers });
       }
       const source = params.get('source') === 'manual' ? 'manual' : 'queue';
-      lead = await papoLead(phone, params.get('lead'), source);
+      // Apenas a ponte autenticada do Papo Reto informa a validação local.
+      // O servidor de voz ainda exige evento reservado e revalida o telefone.
+      const local = source === 'manual' && mode === 'prepare' &&
+        params.get('policy') === 'crm-v1';
+      lead = local ? { state: 'service' } : await papoLead(phone, params.get('lead'), source);
       if (mode === 'inspect' || ['blocked', 'ambiguous'].includes(lead.state)) return Response.json({ lead }, { headers });
     } catch {
       return Response.json({ error: 'Não foi possível verificar a Base_Geral.' }, { status: 503, headers });

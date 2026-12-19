@@ -1,3 +1,4 @@
+import { protectPhone } from '@/lib/papo-denial';
 import { bloquearLeadBaseGeral, isBaseGeralConfigured } from '@/lib/base-geral';
 
 export const dynamic = 'force-dynamic';
@@ -11,6 +12,10 @@ export async function POST(request) {
     }
     if (!isBaseGeralConfigured()) {
       return Response.json({ error: 'Base_Geral não configurada. Nenhum contato foi retirado.' }, { status: 503 });
+    }
+    {
+      try { await protectPhone(body); }
+      catch { return Response.json({ error: 'Bloqueio não confirmado no Papo Reto. Atualize a fila e tente novamente.' }, { status: 503 }); }
     }
     const result = await bloquearLeadBaseGeral({
       lead_id: body.lead_id, id_lead: body.id_lead || body.lead_id,

@@ -1,3 +1,4 @@
+import { protectPhone } from '@/lib/papo-denial';
 import { isPapoRequest } from '@/lib/papo-reto-auth';
 import { getSupabaseAdmin } from '@/lib/supabase';
 import {
@@ -107,6 +108,10 @@ export async function POST(request) {
       );
     }
 
+    if (resultado === 'numero_errado' && !request.headers.has('authorization')) {
+      try { await protectPhone(body); }
+      catch { return Response.json({ error: 'Bloqueio não confirmado no Papo Reto. Atualize a fila e tente novamente.' }, { status: 503 }); }
+    }
     if (isBaseGeralConfigured()) {
       try {
         const sheetsResult = await registrarLigacaoBaseGeral({
